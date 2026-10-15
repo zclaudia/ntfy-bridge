@@ -5,5 +5,9 @@
         <item name="android:statusBarColor">@color/console_background</item>
         <item name="android:navigationBarColor">@color/console_background</item>
         <item name="android:windowLightStatusBar">false</item>
+        <!-- API 35+ enforces edge-to-edge for targetSdk 35; opt out — the
+             console shell gains nothing from drawing under the system bars.
+             Ignored (harmless) below API 35. -->
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
     </style>
 </resources>
