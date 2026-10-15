@@ -167,12 +167,31 @@ daemon 对 `event=message` 的 ntfy 事件归一化后，以下列 string extras
 
 约定：app 侧不信任 extras——所有字段给默认值和长度上限，忽略未知字段；`click_url` 非空时可用于点击通知后的深链，为空则打开 app 主入口。
 
+## 管理控制台
+
+daemon 在 `GET /` 内嵌了一个单文件管理页（v0.4.0 起），三种访问方式：
+
+1. **手机浏览器**直接打开 `http://127.0.0.1:9595/`（可"添加到主屏幕"）
+2. **控制台壳 APK**：`scripts/build-app.sh` 产出 `dist/ntfy-bridge-console.apk`（`com.zhvala.ntfybridge`，单 Activity WebView 加载内置页，daemon 未运行时有排障提示页）
+3. **电脑调试**：`adb forward tcp:9595 tcp:9595` 后浏览器打开本机 9595
+
+功能：
+
+- 订阅实时状态：状态徽标（connected/connecting/backoff/stopped）、最近消息/建连时间、最近错误、backoff 倒计时、认证标记（3 秒自动刷新，后台暂停）
+- 删除订阅（幂等）、新增订阅表单（含 zclaudia 预设，auth 三种模式）
+- 测试消息：直接向 ntfy topic 发布（Title/Priority headers + 可选发布凭证），验证「ntfy → daemon → 目标 app 通知」整条链路
+
+注意：控制台与 daemon API 一样无鉴权，任何本机 app 都能访问——与既有安全模型一致（见下节加固路线）。
+
 ## 构建与安装
 
 ```bash
 go test ./...        # 单元测试
 bash scripts/build.sh
 # 产出 dist/ntfy-bridge-magisk.zip
+
+bash scripts/build-app.sh
+# 产出 dist/ntfy-bridge-console.apk（管理控制台壳，需 Android SDK）
 ```
 
 - 交叉编译：`CGO_ENABLED=0 GOOS=linux GOARCH=arm64`，静态链接、零依赖（约 6–8MB）

@@ -1,5 +1,10 @@
 dist/
 *.zip
+*.apk
 daemon.log
 subs.json
 .zcode/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

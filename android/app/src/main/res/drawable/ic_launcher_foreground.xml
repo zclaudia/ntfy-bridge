@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Notification bell (material "notifications") centered in the safe zone. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,76c4.42,0 8,-3.58 8,-8h-16c0,4.42 3.58,8 8,8zM70,60v-16c0,-9.79 -5.86,-18.06 -14,-21.06V21c0,-2.21 -1.79,-4 -4,-4s-4,1.79 -4,4v1.94c-8.14,3 -14,11.27 -14,21.06v16l-6,6v3h48v-3l-6,-6z" />
+</vector>
