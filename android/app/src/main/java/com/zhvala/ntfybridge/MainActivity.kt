@@ -3,9 +3,11 @@ package com.zhvala.ntfybridge
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -46,6 +48,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        applySystemBarInsets(webView)
         setContentView(webView)
         webView.loadUrl(CONSOLE_URL)
     }
@@ -58,6 +61,32 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+    }
+
+    /**
+     * targetSdk 35 enforces edge-to-edge, so the WebView would render under
+     * the status/navigation bars; pad it by the system bar insets instead.
+     */
+    private fun applySystemBarInsets(view: View) {
+        view.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+                @Suppress("DEPRECATION")
+                insets.consumeSystemWindowInsets()
+            }
+        }
     }
 
     private fun showDaemonOffline() {
@@ -98,6 +127,7 @@ class MainActivity : Activity() {
         root.addView(title)
         root.addView(detail)
         root.addView(retry)
+        applySystemBarInsets(root)
         setContentView(root)
     }
 }
