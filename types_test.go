@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestValidateSubscribeRequest(t *testing.T) {
 	valid := subscribeRequest{
@@ -118,6 +122,7 @@ func TestNormalizeMessage(t *testing.T) {
 		Message:  "hello",
 		Tags:     []string{"permission_request", "warning"},
 		Priority: float64(4),
+		Click:    "https://ntfy.example.com/session/42",
 		Time:     1713100000,
 	}
 
@@ -134,8 +139,53 @@ func TestNormalizeMessage(t *testing.T) {
 	if normalized.MessageID != "msg-1" {
 		t.Fatalf("unexpected message id %q", normalized.MessageID)
 	}
+	if normalized.ClickURL != "https://ntfy.example.com/session/42" {
+		t.Fatalf("unexpected click url %q", normalized.ClickURL)
+	}
 	if normalized.OpenPayload == "" {
 		t.Fatalf("expected open payload")
+	}
+
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(normalized.OpenPayload), &payload); err != nil {
+		t.Fatalf("open payload is not json: %v", err)
+	}
+	if payload["click_url"] != "https://ntfy.example.com/session/42" {
+		t.Fatalf("open payload missing click_url: %v", payload)
+	}
+}
+
+func TestNormalizeClickURL(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"empty", "", ""},
+		{"whitespace only", "   ", ""},
+		{"valid https with surrounding space", " https://ntfy.example.com/s/42 ", "https://ntfy.example.com/s/42"},
+		{"valid http with port", "http://10.0.0.2:8080/session", "http://10.0.0.2:8080/session"},
+		{"non-http scheme", "intent://app/session/42", ""},
+		{"host only", "example.com/session", ""},
+		{"scheme without host", "https://", ""},
+		{"too long", "https://ntfy.example.com/" + strings.Repeat("a", 2100), ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normalizeClickURL(tc.raw); got != tc.want {
+				t.Fatalf("normalizeClickURL(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFallbackTitleForPackage(t *testing.T) {
+	if got := fallbackTitleForPackage("com.example.app"); got != "app" {
+		t.Fatalf("unexpected fallback title %q", got)
+	}
+	if got := fallbackTitleForPackage("app"); got != "app" {
+		t.Fatalf("unexpected fallback title %q", got)
 	}
 }
 

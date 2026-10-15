@@ -123,6 +123,7 @@ type ntfyMessage struct {
 	Message  string      `json:"message"`
 	Tags     []string    `json:"tags"`
 	Priority interface{} `json:"priority"`
+	Click    string      `json:"click"`
 	Time     int64       `json:"time"`
 }
 
@@ -134,6 +135,7 @@ type normalizedMessage struct {
 	Priority    string
 	MessageID   string
 	Timestamp   string
+	ClickURL    string
 	OpenPayload string
 }
 
@@ -316,11 +318,13 @@ func normalizeMessage(msg ntfyMessage, topic string, fallbackTitle string) norma
 	if msg.Time > 0 {
 		timestamp = time.Unix(msg.Time, 0).UTC().Format(time.RFC3339)
 	}
+	clickURL := normalizeClickURL(msg.Click)
 	openPayload := map[string]string{
 		"message_id": msg.ID,
 		"topic":      topic,
 		"tags":       tags,
 		"timestamp":  timestamp,
+		"click_url":  clickURL,
 	}
 	openPayloadJSON, _ := json.Marshal(openPayload)
 
@@ -332,8 +336,26 @@ func normalizeMessage(msg ntfyMessage, topic string, fallbackTitle string) norma
 		Priority:    normalizePriority(msg.Priority),
 		MessageID:   msg.ID,
 		Timestamp:   timestamp,
+		ClickURL:    clickURL,
 		OpenPayload: string(openPayloadJSON),
 	}
+}
+
+// normalizeClickURL drops anything that is not a well-formed http(s) URL within
+// the extras length budget, so a malformed click never blocks the delivery.
+func normalizeClickURL(raw string) string {
+	clickURL := strings.TrimSpace(raw)
+	if clickURL == "" || len(clickURL) > 2048 {
+		return ""
+	}
+	parsed, err := url.Parse(clickURL)
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return ""
+	}
+	return clickURL
 }
 
 func normalizePriority(raw interface{}) string {
@@ -382,9 +404,6 @@ func truncateString(value string, max int) string {
 }
 
 func fallbackTitleForPackage(pkg string) string {
-	if pkg == "com.myClaudia.desktop" || pkg == "com.myClaudia.mobile" {
-		return "MyClaudia"
-	}
 	if idx := strings.LastIndex(pkg, "."); idx >= 0 && idx+1 < len(pkg) {
 		return pkg[idx+1:]
 	}

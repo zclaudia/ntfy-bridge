@@ -128,24 +128,9 @@ func (s *Subscription) connectAndListen() error {
 	}
 }
 
-func (s *Subscription) deliver(msg ntfyMessage) error {
-	normalized := normalizeMessage(msg, s.Topic, fallbackTitleForPackage(s.Package))
-	target := fullyQualifiedReceiver(s.Package, s.Receiver)
-
-	args := []string{
-		"start-foreground-service",
-		"-n", target,
-		"--es", "bridge_version", "1",
-		"--es", "title", normalized.Title,
-		"--es", "body", normalized.Body,
-		"--es", "topic", normalized.Topic,
-		"--es", "tags", normalized.Tags,
-		"--es", "priority", normalized.Priority,
-		"--es", "message_id", normalized.MessageID,
-		"--es", "timestamp", normalized.Timestamp,
-		"--es", "open_payload", normalized.OpenPayload,
-	}
-
+// runAMCommand executes `am <args>` via the shell-uid path with a direct
+// fallback; package-level so tests can intercept delivery.
+var runAMCommand = func(args []string) error {
 	output, err := runAMAsShell(args)
 	if err == nil {
 		return nil
@@ -155,8 +140,30 @@ func (s *Subscription) deliver(msg ntfyMessage) error {
 	if fallbackErr != nil {
 		return fmt.Errorf("%w: shell_uid=%s fallback=%s", fallbackErr, strings.TrimSpace(string(output)), strings.TrimSpace(string(fallbackOutput)))
 	}
-	log.Printf("[%s] delivery fallback succeeded after shell uid path failed: %s", s.ID, strings.TrimSpace(string(output)))
+	log.Printf("delivery fallback succeeded after shell uid path failed: %s", strings.TrimSpace(string(output)))
 	return nil
+}
+
+func (s *Subscription) deliver(msg ntfyMessage) error {
+	normalized := normalizeMessage(msg, s.Topic, fallbackTitleForPackage(s.Package))
+	target := fullyQualifiedReceiver(s.Package, s.Receiver)
+
+	args := []string{
+		"start-foreground-service",
+		"-n", target,
+		"--es", "bridge_version", "2",
+		"--es", "title", normalized.Title,
+		"--es", "body", normalized.Body,
+		"--es", "topic", normalized.Topic,
+		"--es", "tags", normalized.Tags,
+		"--es", "priority", normalized.Priority,
+		"--es", "message_id", normalized.MessageID,
+		"--es", "timestamp", normalized.Timestamp,
+		"--es", "click_url", normalized.ClickURL,
+		"--es", "open_payload", normalized.OpenPayload,
+	}
+
+	return runAMCommand(args)
 }
 
 func fullyQualifiedReceiver(pkg string, receiver string) string {
