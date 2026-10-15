@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -25,13 +26,12 @@ func init() {
 
 func androidResolver() *net.Resolver {
 	dnsServers := append(readAndroidDNSServers(), "1.1.1.1:53", "8.8.8.8:53")
-	index := 0
+	var index atomic.Uint32
 
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			server := dnsServers[index%len(dnsServers)]
-			index++
+			server := dnsServers[index.Add(1)%uint32(len(dnsServers))]
 
 			dialer := &net.Dialer{Timeout: 5 * time.Second}
 			return dialer.DialContext(ctx, "udp", server)
