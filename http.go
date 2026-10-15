@@ -1,12 +1,16 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 )
+
+//go:embed console.html
+var consoleHTML []byte
 
 type API struct {
 	manager   *Manager
@@ -27,9 +31,17 @@ func NewAPI(manager *Manager, logger *log.Logger) *API {
 
 func (a *API) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/", a.handleConsole)
 	mux.HandleFunc("/subscribe", a.handleSubscribe)
 	mux.HandleFunc("/status", a.handleStatus)
 	return withCORS(mux)
+}
+
+func (a *API) handleConsole(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if _, err := w.Write(consoleHTML); err != nil {
+		a.logger.Printf("console write failed: %v", err)
+	}
 }
 
 func (a *API) handleSubscribe(w http.ResponseWriter, r *http.Request) {

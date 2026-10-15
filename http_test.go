@@ -9,8 +9,25 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestHandleConsole(t *testing.T) {
+	api := NewAPI(NewManager(t.TempDir()), log.New(bytes.NewBuffer(nil), "", 0))
+
+	rec := httptest.NewRecorder()
+	api.handleConsole(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Fatalf("unexpected content type %q", ct)
+	}
+	if !strings.Contains(rec.Body.String(), "<title>ntfy Bridge 控制台</title>") {
+		t.Fatalf("console page marker missing")
+	}
+}
 
 func TestHandleSubscribeValidationError(t *testing.T) {
 	manager := NewManager(t.TempDir())
