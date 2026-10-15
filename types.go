@@ -15,6 +15,7 @@ var (
 	topicPattern    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 	packagePattern  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
 	receiverPattern = regexp.MustCompile(`^(\.[A-Za-z][A-Za-z0-9_$.]*|[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+)$`)
+	idPattern       = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 )
 
 type subscribeRequest struct {
@@ -143,11 +144,8 @@ func validateSubscribeRequest(input subscribeRequest) error {
 	if strings.TrimSpace(input.ID) == "" || strings.TrimSpace(input.Package) == "" || strings.TrimSpace(input.Receiver) == "" || strings.TrimSpace(input.Topic) == "" || strings.TrimSpace(input.NtfyURL) == "" {
 		return newValidationError("missing_field", "id, package, receiver, topic, ntfy_url are required")
 	}
-	if len(input.ID) > 128 {
-		return newValidationError("invalid_id", "id must be 128 characters or fewer")
-	}
-	if input.ID != input.Package {
-		return newValidationError("id_package_mismatch", "id must equal package")
+	if !idPattern.MatchString(input.ID) {
+		return newValidationError("invalid_id", "id must be 1-128 characters of letters, digits, '.', '_', ':' or '-'")
 	}
 	if !packagePattern.MatchString(input.Package) {
 		return newValidationError("invalid_package", "package must be a valid Android package name")

@@ -21,21 +21,28 @@ func TestValidateSubscribeRequest(t *testing.T) {
 		t.Fatalf("expected valid request, got %v", err)
 	}
 
+	multiTopic := valid
+	multiTopic.ID = "com.myClaudia.mobile:550e8400-e29b-41d4-a716-446655440000"
+	multiTopic.Topic = "my-claudia-alerts-550e8400-e29b-41d4-a716-446655440000"
+	if err := validateSubscribeRequest(multiTopic); err != nil {
+		t.Fatalf("expected valid per-backend subscription, got %v", err)
+	}
+
 	tests := []struct {
 		name string
 		req  subscribeRequest
 		code string
 	}{
 		{
-			name: "id package mismatch",
+			name: "id with unsupported characters",
 			req: subscribeRequest{
-				ID:       "a",
+				ID:       "has space",
 				NtfyURL:  "https://ntfy.sh",
 				Topic:    "my-topic",
 				Package:  "com.myClaudia.mobile",
 				Receiver: ".NtfyReceiver",
 			},
-			code: "id_package_mismatch",
+			code: "invalid_id",
 		},
 		{
 			name: "invalid topic",

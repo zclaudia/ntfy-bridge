@@ -82,6 +82,12 @@ func (m *Manager) Get(id string) (*Subscription, bool) {
 	return sub, ok
 }
 
+func (m *Manager) Count() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.subs)
+}
+
 func (m *Manager) Close() {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

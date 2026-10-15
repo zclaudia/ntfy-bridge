@@ -14,6 +14,9 @@ type API struct {
 	startedAt time.Time
 }
 
+// Soft guard against runaway registrations; not a security boundary.
+const maxSubscriptions = 32
+
 func NewAPI(manager *Manager, logger *log.Logger) *API {
 	return &API{
 		manager:   manager,
@@ -63,6 +66,11 @@ func (a *API) handleSubscribeCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+		return
+	}
+
+	if _, exists := a.manager.Get(input.ID); !exists && a.manager.Count() >= maxSubscriptions {
+		writeError(w, http.StatusBadRequest, "too_many_subscriptions", "subscription limit reached")
 		return
 	}
 

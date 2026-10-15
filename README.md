@@ -5,7 +5,7 @@ Android 后台 ntfy 订阅守护进程（Magisk 模块）。以 root 身份常�
 设计原则：
 
 1. **daemon 不感知具体 app** — app 主动注册订阅，daemon 纯转发
-2. **多 app 复用** — 任何 app 都可以通过 HTTP API 注册，daemon 为每个订阅独立维护 SSE 连接
+2. **多 app 复用、单 app 多订阅** — 任何 app 都可以通过 HTTP API 注册；一个 app 可同时注册多条订阅（v0.3.0 起），daemon 为每条订阅独立维护 SSE 连接
 3. **多 ntfy server** — 每个订阅可指向不同的 ntfy server（自建或公共）
 4. **零配置模块** — Magisk 模块安装即用，所有配置由 app 在运行时通过 API 提供
 5. **显式投递** — `am start-foreground-service -n pkg/receiver`，精确投递，其他 app 无法截获
@@ -64,9 +64,11 @@ gateway 侧通知配置（环境变量，见 zclaudia-gateway `src/index.ts`）�
 对齐要点：
 
 - **发布/订阅凭证分离**：gateway 用 `NTFY_PUBLISH_TOKEN` 发布，app 注册 ntfy-bridge 时把 `NTFY_SUBSCRIBE_TOKEN` 填进 `auth_token`（`auth_mode=bearer`）。
+- **per-backend topic（订阅路由）**：gateway 把每个 backend 的事件发布到 `${NTFY_TOPIC}-${backendId}`（backendId 为 gateway 分配的 UUID，与 app 注册表、深链 `?backendId=` 同源）。app 为自己**已订阅**的每个 backend 注册一条 ntfy-bridge 订阅，topic 按 同一公式推导，订阅 id 建议用 `${packageId}:${backendId}`。这样手机只收到自己订阅的后端的推送。注意 ntfy topic 上限 64 字符，UUID 后缀占 37，**base topic 需 ≤27 字符**（gateway 启动时校验）。
 - **severity → priority 映射**：gateway 把 `info/success → default(3)`、`warning → high(4)`、`error → urgent(5)`；daemon 归一化为 `default` / `high` / `max` 后广播。
 - **事件名契约**：`event.name` 只用于 gateway 侧 allow/denylist 过滤，**不会**随通知下发；只有 `event.tags` 会进入 ntfy。app 侧若要按事件类型路由或去重，需要 backend 把事件名放进 `tags`。
 - **深链**：`event.clickUrl` 经 ntfy `Click` header 下发，daemon 校验后以 `click_url` extra 转发（见下）。
+- **测试通知**：`POST /api/notifications/test` 可带 body `{"backendId": "..."}`，gateway 会发到对应派生 topic（不带则发 base topic，仅旧客户端订阅 base topic 时可见）。
 
 ## Daemon HTTP API
 
@@ -88,12 +90,13 @@ gateway 侧通知配置（环境变量，见 zclaudia-gateway `src/index.ts`）�
 
 字段约束：
 
-- `id` 必填，≤128 字符，**强制等于 `package`**（重复注册同 `id` 会停掉旧 SSE 连接并替换）
+- `id` 必填，1-128 字符，仅 `字母/数字/./_/:/-`；**同一 app 多订阅时建议 `${packageId}:${backendId}`**（重复注册同 `id` 会停掉旧 SSE 连接并替换）
 - `ntfy_url` 必填，≤512 字符，仅 `http`/`https`，不允许 path/query/fragment
 - `topic` 必填，≤128 字符，`[A-Za-z0-9._-]`
-- `package` 必填，Android 包名格式
+- `package` 必填，Android 包名格式；仅作为投递目标与 `/status` 中的过滤键，**不再要求等于 `id`**
 - `receiver` 必填，≤128 字符，`.ClassName`（相对包名）或完整类名；必须是 manifest 中注册的 **Service**（daemon 用 `start-foreground-service` 拉起）
 - `auth_mode`：`none`（默认）/ `bearer`（需 `auth_token` ≤512）/ `basic`（需 `username` ≤256 + `password` ≤512）
+- 订阅总数上限 32 条（软保护，`too_many_subscriptions`；覆盖已有 `id` 不受限）
 
 成功响应：
 
@@ -107,7 +110,7 @@ gateway 侧通知配置（环境变量，见 zclaudia-gateway `src/index.ts`）�
 { "ok": false, "error": { "code": "invalid_receiver", "message": "..." } }
 ```
 
-错误码：`invalid_json` / `missing_field` / `invalid_id` / `id_package_mismatch` / `invalid_ntfy_url` / `invalid_topic` / `invalid_package` / `invalid_receiver` / `invalid_auth_mode` / `missing_auth_token` / `invalid_auth_token` / `missing_basic_auth` / `invalid_basic_auth` / `internal_error`
+错误码：`invalid_json` / `missing_field` / `invalid_id` / `invalid_ntfy_url` / `invalid_topic` / `invalid_package` / `invalid_receiver` / `invalid_auth_mode` / `missing_auth_token` / `invalid_auth_token` / `missing_basic_auth` / `invalid_basic_auth` / `too_many_subscriptions` / `internal_error`
 
 ### DELETE /subscribe
 
@@ -189,7 +192,7 @@ bash scripts/build.sh
 
 - daemon 只监听 `127.0.0.1:9595`，外部网络不可访问
 - 显式投递到 `<package>/<receiver>`，其他 app 无法截获
-- `id == package` 强制，字段长度与格式全量校验
+- 所有字段长度与格式全量校验，订阅 id 字符集收窄（`字母/数字/./_/:/-`），总数上限 32
 - 持久化目录 `/data/local/ntfy-bridge/` 仅 root 可读写
 
 已知缺口（后续加固路线，个人自用场景优先级可接受）：
@@ -209,4 +212,4 @@ go test ./... -race
 
 ## 历史
 
-源自 my-claudia monorepo 的 `ntfy-bridge` 模块（2026-10 迁出为独立项目），原始设计文档见原仓库 `docs/design/ntfy-bridge.md`。相对最初设计的实现差异：投递方式由 `am broadcast` 演进为 `am start-foreground-service`（receiver 为前台 Service）；新增订阅认证（bearer/basic）与 Android CA 证书加载；v0.2.0 起转发 ntfy `click` 字段。
+源自 my-claudia monorepo 的 `ntfy-bridge` 模块（2026-10 迁出为独立项目），原始设计文档见原仓库 `docs/design/ntfy-bridge.md`。相对最初设计的实现差异：投递方式由 `am broadcast` 演进为 `am start-foreground-service`（receiver 为前台 Service）；新增订阅认证（bearer/basic）与 Android CA 证书加载；v0.2.0 起转发 ntfy `click` 字段；v0.3.0 起支持单 app 多订阅（`id` 不再强制等于 `package`，适配 per-backend topic 路由）。
