@@ -1,0 +1,4 @@
+dist/
+*.zip
+daemon.log
+subs.json

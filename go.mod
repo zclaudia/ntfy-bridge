@@ -1,3 +1,3 @@
-module github.com/zhvala/my-claudia/ntfy-bridge
+module github.com/zhvala/ntfy-bridge
 
 go 1.22

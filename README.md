@@ -1,0 +1,212 @@
+# ntfy-bridge
+
+Android 后台 ntfy 订阅守护进程（Magisk 模块）。以 root 身份常驻运行，为任意 app 维持到 ntfy server 的 SSE 订阅，把收到的推送经 `am start-foreground-service` 显式投递给目标 app，由 **app 自身** 弹出系统通知——不依赖 ntfy 官方 app，也不依赖 FCM。
+
+设计原则：
+
+1. **daemon 不感知具体 app** — app 主动注册订阅，daemon 纯转发
+2. **多 app 复用** — 任何 app 都可以通过 HTTP API 注册，daemon 为每个订阅独立维护 SSE 连接
+3. **多 ntfy server** — 每个订阅可指向不同的 ntfy server（自建或公共）
+4. **零配置模块** — Magisk 模块安装即用，所有配置由 app 在运行时通过 API 提供
+5. **显式投递** — `am start-foreground-service -n pkg/receiver`，精确投递，其他 app 无法截获
+
+## 架构
+
+```
+ntfy Server(s)
+     │
+     │ SSE（每订阅一条 /json 长连接，指数退避重连）
+     ▼
+┌─────────────────────────────────────┐
+│  Android Device                     │
+│                                     │
+│  ntfy-bridged（Go, root）           │
+│  127.0.0.1:9595（仅 loopback）      │
+│    POST   /subscribe  ← app 注册    │
+│    DELETE /subscribe  ← app 注销    │
+│    GET    /status     ← app 查询    │
+└──────────────┬──────────────────────┘
+               │ am start-foreground-service -n pkg/receiver（显式）
+               ▼
+     app 的前台 Service 弹系统通知
+     点击打开 app（click_url 可用于深链）
+```
+
+## 与 zclaudia-gateway 配合
+
+ntfy-bridge 与 gateway 之间没有直接依赖，只通过 ntfy server 的 topic 松耦合。完整链路：
+
+```
+backend ──ws push_notification_request──► zclaudia-gateway
+        │ 事件: {name, severity, title, body, tags?, clickUrl?}
+        ▼
+gateway ──HTTP POST {ntfy_url}/{topic}──► ntfy server
+        │ headers: Title / Priority / Tags / Click（+ 发布认证）
+        ▼
+ntfy server ──SSE /{topic}/json──► ntfy-bridge daemon
+        ▼
+am start-foreground-service ──► app 系统通知
+```
+
+gateway 侧通知配置（环境变量，见 zclaudia-gateway `src/index.ts`）：
+
+| 变量 | 说明 |
+|---|---|
+| `NTFY_ENABLED` | 总开关 |
+| `NTFY_URL` / `NTFY_TOPIC` | ntfy server 地址与 topic |
+| `NTFY_AUTH_MODE` | `none` / `bearer` / `basic` |
+| `NTFY_PUBLISH_TOKEN` | gateway → ntfy 发布凭证（bearer） |
+| `NTFY_SUBSCRIBE_TOKEN` | app → ntfy 订阅凭证（bearer），缺省同发布凭证 |
+| `NTFY_USERNAME` / `NTFY_PASSWORD` | basic 认证凭证 |
+| `NTFY_EVENT_ALLOWLIST` / `NTFY_EVENT_DENYLIST` | 事件名过滤（逗号分隔，支持 `a.b` 前缀匹配） |
+| `NTFY_MIN_SEVERITY` | 最低严重度（info/success/warning/error） |
+
+对齐要点：
+
+- **发布/订阅凭证分离**：gateway 用 `NTFY_PUBLISH_TOKEN` 发布，app 注册 ntfy-bridge 时把 `NTFY_SUBSCRIBE_TOKEN` 填进 `auth_token`（`auth_mode=bearer`）。
+- **severity → priority 映射**：gateway 把 `info/success → default(3)`、`warning → high(4)`、`error → urgent(5)`；daemon 归一化为 `default` / `high` / `max` 后广播。
+- **事件名契约**：`event.name` 只用于 gateway 侧 allow/denylist 过滤，**不会**随通知下发；只有 `event.tags` 会进入 ntfy。app 侧若要按事件类型路由或去重，需要 backend 把事件名放进 `tags`。
+- **深链**：`event.clickUrl` 经 ntfy `Click` header 下发，daemon 校验后以 `click_url` extra 转发（见下）。
+
+## Daemon HTTP API
+
+固定地址 `http://127.0.0.1:9595`（Magisk service.sh 启动参数，仅监听 loopback）。
+
+### POST /subscribe
+
+```json
+{
+  "id": "com.example.app",
+  "ntfy_url": "https://ntfy.example.com",
+  "topic": "my-alerts",
+  "auth_mode": "bearer",
+  "auth_token": "tk_subscribe",
+  "package": "com.example.app",
+  "receiver": ".NotificationRenderService"
+}
+```
+
+字段约束：
+
+- `id` 必填，≤128 字符，**强制等于 `package`**（重复注册同 `id` 会停掉旧 SSE 连接并替换）
+- `ntfy_url` 必填，≤512 字符，仅 `http`/`https`，不允许 path/query/fragment
+- `topic` 必填，≤128 字符，`[A-Za-z0-9._-]`
+- `package` 必填，Android 包名格式
+- `receiver` 必填，≤128 字符，`.ClassName`（相对包名）或完整类名；必须是 manifest 中注册的 **Service**（daemon 用 `start-foreground-service` 拉起）
+- `auth_mode`：`none`（默认）/ `bearer`（需 `auth_token` ≤512）/ `basic`（需 `username` ≤256 + `password` ≤512）
+
+成功响应：
+
+```json
+{ "ok": true, "subscription": { "id": "com.example.app", "connected": false, "status": "connecting" } }
+```
+
+失败响应（HTTP 400）：
+
+```json
+{ "ok": false, "error": { "code": "invalid_receiver", "message": "..." } }
+```
+
+错误码：`invalid_json` / `missing_field` / `invalid_id` / `id_package_mismatch` / `invalid_ntfy_url` / `invalid_topic` / `invalid_package` / `invalid_receiver` / `invalid_auth_mode` / `missing_auth_token` / `invalid_auth_token` / `missing_basic_auth` / `invalid_basic_auth` / `internal_error`
+
+### DELETE /subscribe
+
+```json
+{ "id": "com.example.app" }
+```
+
+幂等：删除不存在的订阅返回 `200 {"ok": true, "removed": false}`，app 侧可安全重试。
+
+### GET /status
+
+```json
+{
+  "ok": true,
+  "uptime": "2h35m",
+  "version": "0.2.0",
+  "subscriptions": {
+    "com.example.app": {
+      "ntfy_url": "https://ntfy.example.com",
+      "topic": "my-alerts",
+      "auth_mode": "bearer",
+      "auth_configured": true,
+      "package": "com.example.app",
+      "receiver": ".NotificationRenderService",
+      "status": "connected",
+      "connected": true,
+      "last_message_at": "2026-04-14T10:30:00Z",
+      "last_connect_at": "2026-04-14T10:25:12Z",
+      "last_error": "",
+      "retry_in_ms": 0
+    }
+  }
+}
+```
+
+订阅状态机：`connecting` → `connected` →（断线）`backoff`（5s 起指数退避，封顶 60s，成功后重置）→ 注销后 `stopped`。
+
+## 投递协议（daemon → app）
+
+daemon 对 `event=message` 的 ntfy 事件归一化后，以下列 string extras 显式投递给 `<package>/<receiver>`：
+
+| Extra | 说明 |
+|---|---|
+| `bridge_version` | 协议版本，当前 `2`（v2 起提供 `click_url`） |
+| `title` | 通知标题，≤120；为空时回退为包名末段 |
+| `body` | 通知正文，≤500 |
+| `topic` | 当前订阅 topic |
+| `tags` | ntfy tags 归一化后逗号拼接，可能为空 |
+| `priority` | `min` / `low` / `default` / `high` / `max`（ntfy int 1–5 与字符串均归一） |
+| `message_id` | ntfy 消息 ID，缺失为空串；app 侧可据此去重 |
+| `timestamp` | RFC3339，优先用 ntfy 事件时间 |
+| `click_url` | http/https 且 ≤2048 时透传，否则为空串 |
+| `open_payload` | 上述字段的 JSON 快照：`{message_id, topic, tags, timestamp, click_url}` |
+
+约定：app 侧不信任 extras——所有字段给默认值和长度上限，忽略未知字段；`click_url` 非空时可用于点击通知后的深链，为空则打开 app 主入口。
+
+## 构建与安装
+
+```bash
+go test ./...        # 单元测试
+bash scripts/build.sh
+# 产出 dist/ntfy-bridge-magisk.zip
+```
+
+- 交叉编译：`CGO_ENABLED=0 GOOS=linux GOARCH=arm64`，静态链接、零依赖（约 6–8MB）
+- CA 证书：默认打包 macOS 的 `/etc/ssl/cert.pem`，可用 `CACERT_SOURCE=/path/to/cacert.pem` 覆盖；`OUT_DIR` 可改输出目录
+- 安装：Magisk → 模块 → 从本地安装 zip → 重启
+
+设备上的运行形态：
+
+- 二进制与证书复制到 `/data/local/ntfy-bridge/`（0700，root 可读写），日志写同目录 `daemon.log`
+- 订阅持久化在 `/data/local/ntfy-bridge/subs.json`（临时文件 + rename 原子写，version 字段留演进空间），重启自动恢复并重连
+- daemon 同时加载系统 CA 目录与模块自带 `cacert.pem`，自建 ntfy server 换证书时更新模块内的 pem 即可
+- DNS 使用纯 Go resolver，读 `net.dns1-4` 系统属性，回退 `1.1.1.1` / `8.8.8.8`
+
+## 安全模型与已知加固项
+
+已具备：
+
+- daemon 只监听 `127.0.0.1:9595`，外部网络不可访问
+- 显式投递到 `<package>/<receiver>`，其他 app 无法截获
+- `id == package` 强制，字段长度与格式全量校验
+- 持久化目录 `/data/local/ntfy-bridge/` 仅 root 可读写
+
+已知缺口（后续加固路线，个人自用场景优先级可接受）：
+
+1. 本机任意 app 都能访问 9595 伪造 `package` 注册订阅 → 可引入 app token / 配对 token
+2. 广播 extras 无签名，exported receiver 可被直接调起伪造通知 → 可加签名校验
+3. 如演进为多用户或公开分发 → Unix domain socket + peer credential
+
+## 开发
+
+```bash
+go vet ./...
+go test ./... -race
+```
+
+标准库实现，零第三方依赖。测试覆盖：请求校验、HTTP handler、SSE 认证与断连中止、证书加载、消息归一化、投递 extras。
+
+## 历史
+
+源自 my-claudia monorepo 的 `ntfy-bridge` 模块（2026-10 迁出为独立项目），原始设计文档见原仓库 `docs/design/ntfy-bridge.md`。相对最初设计的实现差异：投递方式由 `am broadcast` 演进为 `am start-foreground-service`（receiver 为前台 Service）；新增订阅认证（bearer/basic）与 Android CA 证书加载；v0.2.0 起转发 ntfy `click` 字段。
