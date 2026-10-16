@@ -1,0 +1,6 @@
+Generator: built-in image_gen edit
+Input: ntfy-bridge-icon-v2.png
+
+Edit the attached original icon. This is a precise layout adjustment only. Keep the output canvas 1254 by 1254 pixels.
+The original foreground bridge extends approximately from x=245 to x=1009 (width 764 px). The foreground group, including the white message bubble, extends from y=372 to y=882.
+Resize the original bridge and bubble together uniformly to 85%: the target bridge width MUST be approximately 650 px, extending from x=302 to x=952; target whole logo bounds y=410 to y=844 (height 434 px). This is a modest 15 percent reduction in linear dimensions. Preserve every original shape, gradient, proportion, gap, relative position and detail. Keep the navy background full bleed and unchanged; seamlessly restore navy where needed. Do not make the bridge narrower than 640 px. The blue bridge must span 52 percent of the full canvas width. Do not redesign. No other change.

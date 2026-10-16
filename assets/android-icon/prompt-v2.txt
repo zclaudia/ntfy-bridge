@@ -1,0 +1,13 @@
+Generator: built-in image_gen (imagegen skill)
+Use case: logo-brand
+Asset: ntfy-bridge Android launcher icon design, v2
+
+Use case: logo-brand
+Asset type: production Android launcher icon for ntfy-bridge, a quiet developer utility that bridges ntfy push messages to Android apps.
+Primary request: design one exceptionally clean, distinctive app icon expressing a bridge carrying a notification.
+Scene/backdrop: a full-bleed perfectly square deep ink-navy background (#0F172A), no rounded outer corners (the OS applies its own mask).
+Subject: one bold compact geometric bridge symbol centered in the square. A wide architectural arch with two sturdy short piers, a deep rounded arch-shaped negative space beneath it, and a crisp horizontal deck. Use a single beautifully balanced thick ribbon silhouette, azure blue at the left flowing into clear cyan at the right. Integrate a small warm-white rounded-square message packet at the upper right shoulder of the bridge, with a tiny dark gap separating it; its subtle triangular notch hints at a message bubble. The packet and bridge should read as a unified original brand mark. This is an abstract notification bridge, not headphones.
+Style/medium: premium restrained geometric graphic design, vector-like sharp clean edges, optically balanced curves, flat colors with only a very subtle controlled blue-to-cyan transition on the bridge. Confident minimal silhouette visible at 32 pixels. No extraneous decoration.
+Composition/framing: deliver exactly one square icon, straight-on, centered with the entire symbol and packet confined within the central 62% of the canvas for Android adaptive icon cropping. Generous consistent negative space; the bridge deck should not extend beyond this area.
+Text: none.
+Constraints: no lettering, no words, no bell, no phone, no clouds, no wifi arcs, no circuit traces, no border, no inset tile, no mockup, no app screen, no pedestal, no 3D extrusion, no glossy plastic, no shadows, no watermark, no presentation grid. Output the finished icon artwork only.
