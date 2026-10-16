@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -38,6 +39,10 @@ class MainActivity : Activity() {
             setBackgroundColor(BG_COLOR)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // Without a WebChromeClient the WebView silently cancels JS
+            // confirm()/prompt() — the console page's delete button relies
+            // on confirm().
+            webChromeClient = WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onReceivedError(
                     view: WebView,
