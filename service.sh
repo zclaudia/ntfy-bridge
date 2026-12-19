@@ -4,15 +4,17 @@ DATADIR=/data/local/ntfy-bridge
 BINARY="$DATADIR/ntfy-bridged"
 CACERT="$DATADIR/cacert.pem"
 
-mkdir -p "$DATADIR"
+umask 077
+mkdir -p "$DATADIR" || exit 1
+[ ! -L "$DATADIR" ] && chmod 0700 "$DATADIR" || exit 1
 
 while [ "$(getprop sys.boot_completed)" != "1" ]; do
   sleep 5
 done
 sleep 10
 
-cp "$MODDIR/bin/ntfy-bridged" "$BINARY"
-cp "$MODDIR/certs/cacert.pem" "$CACERT"
+cp -f "$MODDIR/bin/ntfy-bridged" "$BINARY.new" && mv -f "$BINARY.new" "$BINARY" || exit 1
+cp -f "$MODDIR/certs/cacert.pem" "$CACERT.new" && mv -f "$CACERT.new" "$CACERT" || exit 1
 chmod 0755 "$BINARY"
 chmod 0644 "$CACERT"
 

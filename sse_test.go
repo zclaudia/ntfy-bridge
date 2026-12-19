@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -122,7 +123,7 @@ func TestStopAbortsOpenSSEConnection(t *testing.T) {
 func TestDeliverForwardsNormalizedExtras(t *testing.T) {
 	var invoked []string
 	original := runAMCommand
-	runAMCommand = func(args []string) error {
+	runAMCommand = func(_ context.Context, args []string, _ bool) error {
 		invoked = args
 		return nil
 	}
@@ -149,7 +150,7 @@ func TestDeliverForwardsNormalizedExtras(t *testing.T) {
 		Click:    "https://ntfy.example.com/session/42",
 		Time:     1713100000,
 	}
-	if err := sub.deliver(msg); err != nil {
+	if err := sub.deliver(context.Background(), msg, ""); err != nil {
 		t.Fatalf("deliver: %v", err)
 	}
 

@@ -60,18 +60,19 @@ type subscriptionCreatedResponse struct {
 }
 
 type subscriptionStatus struct {
-	NtfyURL        string `json:"ntfy_url"`
-	Topic          string `json:"topic"`
-	AuthMode       string `json:"auth_mode,omitempty"`
-	AuthConfigured bool   `json:"auth_configured"`
-	Package        string `json:"package"`
-	Receiver       string `json:"receiver"`
-	Status         string `json:"status"`
-	Connected      bool   `json:"connected"`
-	LastMessageAt  string `json:"last_message_at,omitempty"`
-	LastConnectAt  string `json:"last_connect_at,omitempty"`
-	LastError      string `json:"last_error,omitempty"`
-	RetryInMs      int64  `json:"retry_in_ms"`
+	NtfyURL        string         `json:"ntfy_url"`
+	Topic          string         `json:"topic"`
+	AuthMode       string         `json:"auth_mode,omitempty"`
+	AuthConfigured bool           `json:"auth_configured"`
+	Package        string         `json:"package"`
+	Receiver       string         `json:"receiver"`
+	Status         string         `json:"status"`
+	Connected      bool           `json:"connected"`
+	LastMessageAt  string         `json:"last_message_at,omitempty"`
+	LastConnectAt  string         `json:"last_connect_at,omitempty"`
+	LastError      string         `json:"last_error,omitempty"`
+	RetryInMs      int64          `json:"retry_in_ms"`
+	Delivery       deliveryStatus `json:"delivery"`
 }
 
 type persistedSubscriptions struct {
@@ -111,10 +112,19 @@ type Subscription struct {
 	Package   string
 	Receiver  string
 
-	ctx      context.Context
-	cancel   context.CancelFunc
-	statusMu sync.RWMutex
-	status   subscriptionRuntimeStatus
+	ctx        context.Context
+	cancel     context.CancelFunc
+	statusMu   sync.RWMutex
+	status     subscriptionRuntimeStatus
+	dataDir    string
+	trusted    bool
+	ackEnabled bool
+	stream     streamState
+	diag       diagnostics
+	queue      chan queuedMessage
+	worker     sync.WaitGroup
+	ackMu      sync.Mutex
+	pending    *receipt
 }
 
 type ntfyMessage struct {
@@ -240,18 +250,26 @@ func (s *Subscription) persisted() persistedSubscription {
 	}
 }
 
-func (s *Subscription) ensureRuntime() {
-	if s.ctx != nil && s.cancel != nil {
-		return
-	}
-	s.ctx, s.cancel = context.WithCancel(context.Background())
-	s.status = subscriptionRuntimeStatus{State: "connecting"}
+func (s *Subscription) start(dir string) {
+	s.dataDir = dir
+	s.trusted, s.ackEnabled = s.authorization(dir)
+	s.queue = make(chan queuedMessage, 64)
+	s.worker.Add(2)
+	go func() {
+		defer s.worker.Done()
+		s.processDeliveries()
+	}()
+	go func() {
+		defer s.worker.Done()
+		s.StartSSE()
+	}()
 }
 
 func (s *Subscription) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	s.worker.Wait()
 	s.setStatus("stopped", false, "", 0)
 }
 
@@ -295,6 +313,7 @@ func (s *Subscription) snapshot() subscriptionStatus {
 		Connected:      s.status.Connected,
 		LastError:      s.status.LastError,
 		RetryInMs:      s.status.RetryInMs,
+		Delivery:       s.deliveryStatus(),
 	}
 	if !s.status.LastConnectAt.IsZero() {
 		snapshot.LastConnectAt = s.status.LastConnectAt.Format(time.RFC3339)

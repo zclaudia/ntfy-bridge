@@ -24,26 +24,25 @@ func NewManager(dataDir string) *Manager {
 func (m *Manager) Add(sub *Subscription) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	var previous *Subscription
-	if existing, ok := m.subs[sub.ID]; ok {
-		previous = existing
-		previous.Stop()
+	previous := m.subs[sub.ID]
+	if previous != nil && previous.persisted() == sub.persisted() && previous.queue != nil {
+		return nil
 	}
 
-	sub.ensureRuntime()
 	m.subs[sub.ID] = sub
 	if err := m.persistLocked(); err != nil {
-		delete(m.subs, sub.ID)
 		if previous != nil {
-			previous.ensureRuntime()
 			m.subs[previous.ID] = previous
-			go previous.StartSSE()
+		} else {
+			delete(m.subs, sub.ID)
 		}
 		return err
 	}
-
-	go sub.StartSSE()
+	if previous != nil {
+		previous.Stop()
+		previous.clearCursor()
+	}
+	sub.start(m.dataDir)
 	return nil
 }
 
@@ -56,11 +55,13 @@ func (m *Manager) Remove(id string) (bool, error) {
 		return false, nil
 	}
 
-	sub.Stop()
 	delete(m.subs, id)
 	if err := m.persistLocked(); err != nil {
+		m.subs[id] = sub
 		return false, err
 	}
+	sub.Stop()
+	sub.clearCursor()
 	return true, nil
 }
 
@@ -130,7 +131,7 @@ func (m *Manager) Load() error {
 			return err
 		}
 		m.subs[id] = sub
-		go sub.StartSSE()
+		sub.start(m.dataDir)
 	}
 	return nil
 }

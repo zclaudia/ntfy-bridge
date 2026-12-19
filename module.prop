@@ -1,6 +1,6 @@
 id=ntfy-bridge
 name=ntfy Bridge
-version=0.4.0
-versionCode=4
+version=0.5.0
+versionCode=5
 author=zhvala
 description=Background ntfy subscription daemon with app notification delivery

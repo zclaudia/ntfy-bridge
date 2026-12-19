@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func init() {
 	net.DefaultResolver = androidResolver()
@@ -138,10 +138,19 @@ func appendCertsFromDir(pool *x509.CertPool, dir string) {
 func main() {
 	listenAddr := flag.String("listen", "127.0.0.1:9595", "HTTP listen address")
 	dataDir := flag.String("data", "/data/local/ntfy-bridge", "daemon data directory")
+	authorize := flag.String("authorize", "", "pin a persisted subscription ID (offline, root only)")
+	mode := flag.String("mode", "", "authorization: wake, ack, or off")
+	target := flag.String("target", "", "expected fully qualified package/service")
 	flag.Parse()
 
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		log.Fatalf("[system] failed to create data dir: %v", err)
+	}
+	if *authorize != "" {
+		if err := pinSubscription(*dataDir, *authorize, *target, *mode); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 
 	manager := NewManager(*dataDir)

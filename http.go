@@ -34,6 +34,7 @@ func (a *API) routes() http.Handler {
 	mux.HandleFunc("/", a.handleConsole)
 	mux.HandleFunc("/subscribe", a.handleSubscribe)
 	mux.HandleFunc("/status", a.handleStatus)
+	mux.HandleFunc("/ack", a.handleAck)
 	return withCORS(mux)
 }
 

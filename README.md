@@ -7,7 +7,7 @@ Android 后台 ntfy 订阅守护进程（Magisk 模块）。以 root 身份常�
 1. **daemon 不感知具体 app** — app 主动注册订阅，daemon 纯转发
 2. **多 app 复用、单 app 多订阅** — 任何 app 都可以通过 HTTP API 注册；一个 app 可同时注册多条订阅（v0.3.0 起），daemon 为每条订阅独立维护 SSE 连接
 3. **多 ntfy server** — 每个订阅可指向不同的 ntfy server（自建或公共）
-4. **零配置模块** — Magisk 模块安装即用，所有配置由 app 在运行时通过 API 提供
+4. **普通投递零配置** — 需要 Root 主动唤醒、应用回执时，由设备所有者单独授权订阅
 5. **显式投递** — `am start-foreground-service -n pkg/receiver`，精确投递，其他 app 无法截获
 
 ## 架构
@@ -24,6 +24,7 @@ ntfy Server(s)
 │  127.0.0.1:9595（仅 loopback）      │
 │    POST   /subscribe  ← app 注册    │
 │    DELETE /subscribe  ← app 注销    │
+│    POST   /ack        ← app 回执    │
 │    GET    /status     ← app 查询    │
 └──────────────┬──────────────────────┘
                │ am start-foreground-service -n pkg/receiver（显式）
@@ -146,7 +147,24 @@ gateway 侧通知配置（环境变量，见 zclaudia-gateway `src/index.ts`）�
 }
 ```
 
-订阅状态机：`connecting` → `connected` →（断线）`backoff`（5s 起指数退避，封顶 60s，成功后重置）→ 注销后 `stopped`。
+订阅状态机：`connecting` → `connected` →（断线）`backoff`（1s 起指数退避，封顶 30s，成功打开流后重置）→ 注销后 `stopped`。握手或读取连续 120 秒无数据会关闭连接。每条订阅使用独立的 64 条内存队列，按顺序处理，终态后原子保存最后一条 ntfy ID。首次连接不请求旧消息；后续连接带 `since=<ID>`。服务端必须支持游标并缓存消息；没有首个游标、缓存已清除或代理拒绝 `since` 时不能保证补齐。队列满时重连，不把未入队的消息标成已处理。
+
+## 0.5.0：按需唤醒和回执
+
+`/subscribe` 不能申请 Root 唤醒。设备所有者核对 `/status` 中的订阅 ID、来源、主题与目标组件后，在手机 **Root shell** 中执行，重启守护进程或重启手机生效：
+
+```sh
+cd /data/local/ntfy-bridge
+./ntfy-bridged -authorize "$ID" -target com.zclaudia.ompmobile/com.zclaudia.ompmobile.NotificationRenderService -mode ack
+# 旧应用只解冻，不等待回执：使用 -mode wake
+# 撤销：./ntfy-bridged -authorize "$ID" -mode off
+```
+
+`-target` 使用完整包名/完整类名。授权文件由 Root 持有，绑定订阅 ID、来源、认证信息和目标的指纹。更换凭证、主题或目标后必须重新核准。删除订阅不会删除独立的授权文件；永久撤销请使用 `off`。未授权订阅仍然走单次 shell 投递，不执行主动解冻、临时豁免或 Root 回退。
+
+仅面向主用户的普通应用。检测到强行停止、已禁用或未安装时停止投递。已授权的独立应用 UID 可获得 15 秒临时 Doze 豁免；若进程被冻结，先尝试小米 `cmd greezer thuid UID 0`，再尝试 Android `cmd activity unfreeze` 并复查。ROM 不支持时仍尝试常规投递，不点亮屏幕，不设置永久白名单。
+
+`ack` 模式要求应用支持幂等通知和本机回执。每次尝试使用独立、一次性的 64 位十六进制随机 `delivery_id`；不得记录或对外发送。应用在处理后 POST `http://127.0.0.1:9595/ack`，JSON 为 `{"delivery_id":"…","status":"posted"}`。成功 204，凭证无效、过期或已用 404。`posted` 仅表示系统 API 提交成功；`duplicate`、`filtered`、`expired`、`permission_denied`、`invalid` 不重试。`failed`、启动错误、5 秒内未确认时，在首次尝试后第 5、15、35 秒重试，最多 4 次。旧版应用仅记为 `dispatched`，不当作已展示。
 
 ## 投递协议（daemon → app）
 
@@ -156,7 +174,8 @@ daemon 对 `event=message` 的 ntfy 事件归一化后，以下列 string extras
 |---|---|
 | `bridge_version` | 协议版本，当前 `2`（v2 起提供 `click_url`） |
 | `title` | 通知标题，≤120；为空时回退为包名末段 |
-| `body` | 通知正文，≤500 |
+| `body` | 普通模式保留原 500 字节上限；ACK 模式转交完整正文（最多 8192 字节），不截断 JSON |
+| `delivery_id` | 仅 ACK 模式，一次性回执凭证。未提供时不要发回执 |
 | `topic` | 当前订阅 topic |
 | `tags` | ntfy tags 归一化后逗号拼接，可能为空 |
 | `priority` | `min` / `low` / `default` / `high` / `max`（ntfy int 1–5 与字符串均归一） |
@@ -178,6 +197,7 @@ daemon 在 `GET /` 内嵌了一个单文件管理页（v0.4.0 起），三种访
 功能：
 
 - 订阅实时状态：状态徽标（connected/connecting/backoff/stopped）、最近消息/建连时间、最近错误、backoff 倒计时、认证标记（3 秒自动刷新，后台暂停）
+- `subscriptions[id].delivery`：最近心跳、游标模式、信任与 ACK、唤醒方式、耗时、投递终态及最近失败。过去 24 小时按分钟统计收到、已提交、解冻、重试、失败；守护进程重启后计数重新开始。
 - 删除订阅（幂等）、新增订阅表单（含 zclaudia 预设，auth 三种模式）
 - 测试消息：直接向 ntfy topic 发布（Title/Priority headers + 可选发布凭证），验证「ntfy → daemon → 目标 app 通知」整条链路
 

@@ -82,6 +82,45 @@
   .kv { font-size: 12.5px; color: var(--muted); word-break: break-all; }
   .kv b { color: var(--text); font-weight: 500; font-family: var(--mono); font-size: 12px; }
   .kv.err b { color: #ffb4b4; }
+  .diag {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--card-border);
+    display: grid;
+    gap: 4px;
+  }
+  .diag-title {
+    font-size: 11.5px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .pill {
+    display: inline-block;
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    color: var(--muted);
+    font-family: var(--mono);
+  }
+  .pill.on { color: var(--green); border-color: #1f5136; background: #12351f; }
+  .pill.off { color: var(--muted); }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(52px, 1fr));
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .stat {
+    background: #12141a;
+    border: 1px solid var(--card-border);
+    border-radius: 8px;
+    padding: 6px 4px;
+    text-align: center;
+  }
+  .stat .v { font-family: var(--mono); font-size: 12.5px; color: var(--text); }
+  .stat .k { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
   .card-actions { margin-top: 12px; display: flex; gap: 8px; }
   .empty { color: var(--muted); font-size: 13.5px; padding: 18px 0; text-align: center; }
   details {
@@ -282,6 +321,22 @@
     return Math.floor(diff / 86400) + ' 天前';
   }
 
+  function fmtLatency(ms) {
+    var n = Number(ms);
+    if (!isFinite(n) || n < 0) return '—';
+    return Math.round(n) + ' ms';
+  }
+
+  function pillHtml(on, onLabel, offLabel) {
+    return '<span class="pill ' + (on ? 'on' : 'off') + '">' + escapeHtml(on ? onLabel : offLabel) + '</span>';
+  }
+
+  function statHtml(label, value) {
+    var n = Number(value);
+    return '<div class="stat"><div class="v">' + escapeHtml(isFinite(n) ? String(n) : '0') + '</div>' +
+      '<div class="k">' + escapeHtml(label) + '</div></div>';
+  }
+
   var banner = $('banner');
 
   function fetchStatus() {
@@ -321,10 +376,39 @@
         if (s.last_error) {
           rows += '<div class="kv err">最近错误：<b>' + escapeHtml(s.last_error) + '</b></div>';
         }
+        var diag = '';
+        if (s.delivery) {
+          var d = s.delivery;
+          var st = d.stats || {};
+          diag += '<div class="diag-title">诊断</div>';
+          diag += '<div class="kv">受信任：' + pillHtml(d.trusted === true, '已授权', '未授权') +
+            ' · ACK：' + pillHtml(d.ack_enabled === true, '已启用', '未启用') +
+            ' · 回放：<b>' + escapeHtml(d.replay_state || 'unknown') + '</b></div>';
+          diag += '<div class="kv">最近心跳：<b>' + escapeHtml(relTime(d.last_heartbeat)) + '</b>' +
+            ' · 最近投递：<b>' + escapeHtml(relTime(d.last_delivery_at)) + '</b>' +
+            ' · 最近成功：<b>' + escapeHtml(relTime(d.last_success_at)) + '</b></div>';
+          diag += '<div class="kv">延迟：<b>' + escapeHtml(fmtLatency(d.latency_ms)) + '</b>' +
+            ' · 唤醒：<b>' + escapeHtml(d.wake_strategy || '—') + ' / ' + escapeHtml(d.wake_result || '—') + '</b>' +
+            (d.last_wake_at ? ' · <b>' + escapeHtml(relTime(d.last_wake_at)) + '</b>' : '') + '</div>';
+          diag += '<div class="kv">最近结果：<b>' + escapeHtml(d.last_result || '—') + '</b></div>';
+          if (d.last_failure) {
+            diag += '<div class="kv err">最近失败：<b>' + escapeHtml(d.last_failure) + '</b>' +
+              ' · ' + escapeHtml(relTime(d.last_failure_at)) + '</div>';
+          }
+          diag += '<div class="kv">过去 24 小时：</div>' +
+            '<div class="stats-grid">' +
+            statHtml('收到', st.received) +
+            statHtml('已投递', st.posted) +
+            statHtml('解冻', st.thaws) +
+            statHtml('重试', st.retries) +
+            statHtml('失败', st.failures) +
+            '</div>';
+        }
         return '<div class="card" data-id="' + escapeHtml(id) + '">' +
           '<div class="sub-head"><div class="sub-id">' + escapeHtml(id) + '</div>' +
           '<span class="badge ' + escapeHtml(s.status) + '">' + escapeHtml(s.status) + '</span></div>' +
           '<div class="sub-rows">' + rows + '</div>' +
+          (diag ? '<div class="diag">' + diag + '</div>' : '') +
           '<div class="card-actions"><button class="danger" data-del="' + escapeHtml(id) + '">删除</button></div>' +
           '</div>';
       }).join('');
